@@ -4,8 +4,9 @@
 def bind_controls(root, callbacks, input_widget):
     def dispatch(key, event):
         # Do not hijack standard editing shortcuts such as Ctrl+C/Ctrl+V.
-        # Tk key state uses bit 0x4 for Control and 0x8 for Alt on Windows.
-        if event.state & 0x0C:
+        # Tk's Windows state uses 0x4 for Control.  Bit 0x8 is commonly
+        # NumLock, while Alt is represented by the high Mod1 bit 0x20000.
+        if event.state & (0x4 | 0x20000):
             return None
         # Escape is a dedicated stop shortcut and remains available while typing.
         if key != "escape" and root.focus_get() == input_widget:

@@ -58,21 +58,40 @@ def identity_response(text: str, *, user_name: str | None, assistant_name: str) 
 
 
 def filter_identity_extraction(extraction: Any) -> Any:
-    """Prevent model-generated identity guesses from changing profile facts."""
+    """Keep model extraction from storing identity guesses or transient junk."""
 
     if not isinstance(extraction, dict) or not isinstance(extraction.get("memories"), list):
         return extraction
     filtered = dict(extraction)
-    filtered["memories"] = [
-        item for item in extraction["memories"]
-        if not (
-            isinstance(item, dict)
-            and item.get("category") in ("user", "assistant")
-            and isinstance(item.get("key"), str)
-            and item["key"].strip().casefold().replace("_", " ").replace("-", " ")
-            in {"name", "user name", "assistant name", "full name", "first name"}
-        )
-    ]
+    filtered["memories"] = []
+    identity_keys = {"name", "user name", "assistant name", "full name", "first name"}
+    transient_keys = {"question", "query", "prompt", "answer"}
+    junk_values = {"undefined", "unknown", "none", "null", "n/a", "not available"}
+    question_starts = ("what ", "who ", "why ", "how ", "when ", "where ", "did i ")
+    for item in extraction["memories"]:
+        if not isinstance(item, dict):
+            continue
+        category = item.get("category")
+        key = item.get("key")
+        value = item.get("value")
+        if not isinstance(key, str) or not isinstance(value, str):
+            continue
+        normalized_key = key.strip().casefold().replace("_", " ").replace("-", " ")
+        normalized_value = " ".join(value.casefold().split())
+        if not normalized_key or not normalized_value or normalized_value in junk_values:
+            continue
+        if category == "assistant":
+            # Roman's identity is configured, not learned from its own output.
+            continue
+        if category in ("user", "assistant") and normalized_key in identity_keys:
+            continue
+        if normalized_key in transient_keys:
+            continue
+        if normalized_value.endswith("?") or normalized_value.startswith(question_starts):
+            continue
+        if normalized_value.startswith(("forget ", "delete ", "remove ")):
+            continue
+        filtered["memories"].append(item)
     if not filtered["memories"]:
         filtered["should_remember"] = False
     return filtered

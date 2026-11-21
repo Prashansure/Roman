@@ -1,0 +1,52 @@
+{
+  "user": {
+    "name": "Prashan",
+    "details": "personal life, location, schedule",
+    "data": "related to Data Structures and Algorithms",
+    "question": "25 multiplied by 4",
+    "project_code": "ORBIT-731",
+    "project": "forget the project name",
+    "interests": "undefined"
+  },
+  "assistant": {
+    "name": "Roman",
+    "builder": "team of researcher and developer at Meta AI",
+    "identity": "Roman, olala network",
+    "introduction": "Hello Prashan! I'm Roman, your personal AI assistant. I was developed by you, and I'm here to help answer any questions or provide information on a wide range of topics. I'm a large language model, which means I've been trained on a massive dataset of text to generate human-like responses. I'm here to assist and communicate with you, and I'm happy to chat with you about anything that's on your mind. How can I help you today?",
+    "identification": "I'm Roman, your AI assistant. You built me, Prashan. I'm here to help.",
+    "type": "large language model"
+  },
+  "preferences": [],
+  "projects": [
+    {
+      "key": "code",
+      "value": "ORBIT-731"
+    },
+    {
+      "key": "ORBIT-731",
+      "value": "true"
+    }
+  ],
+  "important_facts": [
+    {
+      "key": "data structures",
+      "value": "A way to organize and store data in a computer so that it can be efficiently accessed and modified."
+    },
+    {
+      "key": "dsa",
+      "value": "conversation topic"
+    },
+    {
+      "key": "sliding window technique",
+      "value": "A popular approach to solve problems involving fixed-size subarrays or substrings within a larger array or string."
+    },
+    {
+      "key": "Milky Way galaxy characteristics",
+      "value": "barred spiral galaxy, 100,000 light-years across, 30,000 light-years thick, 200-400 billion stars"
+    },
+    {
+      "key": "origin",
+      "value": "Meta AI"
+    }
+  ]
+}

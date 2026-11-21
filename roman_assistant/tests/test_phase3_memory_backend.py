@@ -6,10 +6,21 @@ from pathlib import Path
 
 from memory.migration_validator import MigrationValidator
 from memory.migrate_json import JsonMigrationCommand, MigrationValidationError
-from memory.sqlite_backend import MigrationIntegrityError, SQLiteMemoryBackend
+from memory.sqlite_backend import MigrationIntegrityError, SQLiteMemoryBackend, SCHEMA_VERSION
 
 
 class SQLiteMemoryBackendTests(unittest.TestCase):
+    def test_schema_version_mismatch_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "memory.sqlite3"
+            with SQLiteMemoryBackend(db) as backend:
+                backend._connection.execute(
+                    "UPDATE schema_meta SET value = ? WHERE key = 'schema_version'",
+                    (str(SCHEMA_VERSION - 1),),
+                )
+            with self.assertRaisesRegex(RuntimeError, "unsupported SQLite memory schema version"):
+                SQLiteMemoryBackend(db)
+
     def test_schema_crud_duplicates_conflicts_and_search(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "memory.sqlite3"
@@ -31,7 +42,7 @@ class SQLiteMemoryBackendTests(unittest.TestCase):
                     explicit_correction=True,
                     correction_reason="User explicitly corrected the project description",
                 )
-                self.assertEqual(corrected.action, "duplicate")
+                self.assertEqual(corrected.action, "superseded")
                 corrected = backend.add_fact(
                     "projects",
                     "project",

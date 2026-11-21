@@ -1,7 +1,7 @@
 import json
 import threading
 
-from config.settings import APP_NAME, OLLAMA_MODEL, OLLAMA_REQUEST_TIMEOUT_SECONDS
+from config.settings import APP_NAME, OLLAMA_KEEP_ALIVE, OLLAMA_MODEL, OLLAMA_REQUEST_TIMEOUT_SECONDS
 from memory.memory_manager import parse_extraction
 
 SYSTEM_PROMPT = f"""You are {APP_NAME}, a personal AI assistant.
@@ -10,7 +10,8 @@ Use only an explicit user identity fact from the user profile to answer what the
 When the user explicitly states or corrects their own name, treat that statement as authoritative.
 Answer conversationally and clearly, in a natural spoken style.
 Give the actual explanation without asking whether the user wants you to continue.
-Keep answers reasonably concise because they may be spoken aloud.
+Answer the user's exact request. Keep simple replies concise, but when the user asks for a clear explanation, explain the relevant steps and details instead of replacing them with a summary.
+Avoid decorative separator lines and excessive Markdown that would sound unnatural when spoken.
 Use Markdown when it improves readability: clear headings, lists, inline code, and fenced code blocks with a language label.
 Avoid Markdown for simple conversational replies.
 Use the provided long-term memories and recent conversation when they help answer.
@@ -22,6 +23,35 @@ When useful information is present, use {"should_remember": true, "memories": [{
 Allowed categories: user, preferences, projects, important_facts. For user facts use a short key such as name.
 Remember explicit identity, durable preferences, ongoing projects, and important stable facts. Do not remember greetings, questions, temporary plans, ordinary one-off details, or information inferred without evidence.
 Do not copy the assistant's claims into memory. Do not return prose or Markdown."""
+
+
+_NON_MEMORY_TURNS = {
+    "hi",
+    "hello",
+    "hey",
+    "hi roman",
+    "hello roman",
+    "hey roman",
+    "thanks",
+    "thank you",
+    "okay",
+    "ok",
+    "yes",
+    "no",
+}
+
+
+def should_extract_memories(user_text: str) -> bool:
+    """Avoid the extra extraction request for clearly non-memory turns."""
+
+    normalized = " ".join(user_text.casefold().strip().split()).rstrip(".!?")
+    if not normalized or normalized in _NON_MEMORY_TURNS:
+        return False
+    # Short questions are requests, not durable user facts. Short statements
+    # remain eligible because facts such as "I like tea" can be meaningful.
+    if user_text.strip().endswith(("?", "؟")) and len(normalized.split()) <= 12:
+        return False
+    return True
 
 
 class OllamaClient:
@@ -65,6 +95,7 @@ class OllamaClient:
             context += f"\n\nLong-term memory about the user:\n{memory}"
         response = self._get_client().chat(
             model=OLLAMA_MODEL,
+            keep_alive=OLLAMA_KEEP_ALIVE,
             stream=True,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT + context},
@@ -97,6 +128,7 @@ class OllamaClient:
         response = self._get_client().chat(
             model=OLLAMA_MODEL,
             format="json",
+            keep_alive=OLLAMA_KEEP_ALIVE,
             messages=[
                 {"role": "system", "content": MEMORY_EXTRACTION_PROMPT},
                 {

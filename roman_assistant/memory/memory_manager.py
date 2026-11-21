@@ -6,6 +6,8 @@ import json
 import os
 import re
 import uuid
+from copy import deepcopy
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -23,6 +25,15 @@ DEFAULT_MEMORY: dict[str, Any] = {
 }
 ALLOWED_CATEGORIES = {"user", "assistant", "preferences", "projects", "important_facts"}
 MAX_RECENT_MESSAGES = 12
+
+
+@dataclass(frozen=True)
+class MemoryOperation:
+    """Small result object shared by legacy memory mutations and the adapter."""
+
+    action: str
+    memory_id: str | None = None
+    error: str | None = None
 
 
 class MemoryManager:
@@ -120,8 +131,18 @@ class MemoryManager:
                 for entry in entries:
                     if not (isinstance(entry, dict) and entry.get("role") in ("user", "assistant") and isinstance(entry.get("content"), str)):
                         continue
-                    session_id = entry.get("session_id") or f"legacy:{path.stem}"
-                    timestamp = entry.get("timestamp", f"{path.stem}T00:00:00")
+                    raw_session_id = entry.get("session_id")
+                    session_id = (
+                        raw_session_id.strip()
+                        if isinstance(raw_session_id, str) and raw_session_id.strip()
+                        else f"legacy:{path.stem}"
+                    )
+                    raw_timestamp = entry.get("timestamp")
+                    timestamp = (
+                        raw_timestamp.strip()
+                        if isinstance(raw_timestamp, str) and raw_timestamp.strip()
+                        else f"{path.stem}T00:00:00"
+                    )
                     session = sessions.setdefault(session_id, {
                         "id": session_id, "started_at": timestamp, "messages": [],
                     })
@@ -247,6 +268,7 @@ class MemoryManager:
             return self._update_memories_locked(items)
 
     def _update_memories_locked(self, items: list[Any]) -> int:
+        original = deepcopy(self.memory)
         changes = 0
         for item in items:
             if not isinstance(item, dict):
@@ -287,10 +309,37 @@ class MemoryManager:
                 self._log("New memory detected")
                 self._log("Memory saved")
             except OSError as exc:
+                self.memory.clear()
+                self.memory.update(original)
                 self._log(f"Failed to save memory: {exc}")
+                return 0
         else:
             self._log("No new memory")
         return changes
+
+    def remember_user_name(self, name: str) -> MemoryOperation:
+        """Persist an explicitly stated user name through the legacy backend."""
+
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
+            return MemoryOperation("invalid", error="a valid user name is required")
+        name = name.strip()
+        with JSON_WRITE_LOCK:
+            bucket = self.memory.setdefault("user", {})
+            if not isinstance(bucket, dict):
+                return MemoryOperation("invalid", error="user memory category has unsupported shape")
+            previous = bucket.get("name")
+            if isinstance(previous, str) and previous.casefold() == name.casefold():
+                return MemoryOperation("duplicate", "json:user.name")
+            bucket["name"] = name
+            try:
+                self._write_json(self.memory_path, self.memory)
+            except OSError as exc:
+                if previous is None:
+                    bucket.pop("name", None)
+                else:
+                    bucket["name"] = previous
+                return MemoryOperation("error", error=str(exc))
+        return MemoryOperation("corrected" if previous is not None else "inserted", "json:user.name")
 
     def memory_for_prompt(self) -> str:
         parts = []

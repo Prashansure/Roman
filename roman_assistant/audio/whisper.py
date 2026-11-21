@@ -59,3 +59,24 @@ class Transcriber:
         if not any(character.isalnum() for character in text):
             return ""
         return text
+
+    def unload(self) -> None:
+        """Release the native Whisper model and DLL handles when idle."""
+
+        model, self._model = self._model, None
+        self.active_device = None
+        self.active_compute_type = None
+        close = getattr(model, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                self.notice = "Whisper model closed with a cleanup warning."
+        directories, self._dll_directories = self._dll_directories, []
+        for directory in directories:
+            try:
+                directory.close()
+            except Exception:
+                pass
+
+    close = unload

@@ -9,9 +9,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
+
+# Support both the documented module form and direct execution from the
+# roman_assistant directory: ``python memory/migrate_json.py``.
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from memory.migration_validator import MigrationReport, MigrationValidator
 from memory.sqlite_backend import MigrationIntegrityError, SQLiteMemoryBackend, _now

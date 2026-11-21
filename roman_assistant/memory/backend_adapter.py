@@ -18,6 +18,7 @@ from typing import Any, Iterable
 
 from config import settings
 from core.json_io import JSON_WRITE_LOCK
+from llm.ollama_client import SYSTEM_PROMPT
 from memory.memory_manager import ALLOWED_CATEGORIES, DEFAULT_MEMORY, MemoryManager
 from memory.identity import is_user_identity_question
 from memory.retrieval import (
@@ -26,6 +27,7 @@ from memory.retrieval import (
     RetrievedFact,
     RetrievedMessage,
     bound_history,
+    bound_context,
     json_facts,
     render_context,
     retrieve_json,
@@ -72,6 +74,7 @@ class MemoryBackendAdapter:
         sqlite_path: Path | str | None = None,
         limits: RetrievalLimits | None = None,
     ) -> None:
+        configured_backend = backend_name is None
         selected_value = backend_name or settings.MEMORY_BACKEND
         if not isinstance(selected_value, str):
             raise MemoryBackendError("configured memory backend must be 'json' or 'sqlite'")
@@ -87,6 +90,7 @@ class MemoryBackendAdapter:
             max_message_chars=settings.MEMORY_MAX_MESSAGE_CHARS,
             max_memory_context_chars=settings.MEMORY_MAX_CONTEXT_CHARS,
             max_total_prompt_chars=settings.MEMORY_MAX_PROMPT_CHARS,
+            prompt_overhead_chars=len(SYSTEM_PROMPT),
         )
         self._json: MemoryManager | None = None
         self._sqlite: SQLiteMemoryBackend | None = None
@@ -98,7 +102,11 @@ class MemoryBackendAdapter:
             target = Path(sqlite_path or settings.SQLITE_MEMORY_PATH)
             try:
                 self._sqlite = SQLiteMemoryBackend(target)
+                if configured_backend:
+                    self._sqlite.assert_migration_ready()
             except Exception as exc:
+                if self._sqlite:
+                    self._sqlite.close()
                 raise MemoryBackendError(f"SQLite memory backend is unavailable at {target}: {exc}") from exc
 
     @property
@@ -123,6 +131,24 @@ class MemoryBackendAdapter:
             elif fact.category in result and isinstance(result[fact.category], list):
                 result[fact.category].append({"key": fact.property_name, "value": fact.fact_text})
         return result
+
+    def user_name(self) -> str | None:
+        """Return a single unambiguous active user-name fact, if available."""
+
+        if self._json:
+            value = self._json.memory.get("user", {}).get("name")
+            return value.strip() if isinstance(value, str) and value.strip() else None
+        assert self._sqlite is not None
+        names = {
+            " ".join(fact.fact_text.casefold().split()): fact.fact_text.strip()
+            for fact in self._sqlite.list_facts(active_only=True)
+            if fact.category == "user"
+            and fact.property_name.casefold() == "name"
+            and fact.fact_text.strip()
+        }
+        if len(names) != 1:
+            return None
+        return next(iter(names.values()))
 
     def start_new_conversation(self) -> str:
         if self._json:
@@ -263,9 +289,7 @@ class MemoryBackendAdapter:
                 row for row in prompt_history
                 if isinstance(row, dict) and row.get("role") != "assistant"
             ]
-            user = self.memory.get("user", {})
-            name = user.get("name") if isinstance(user, dict) else None
-            known_name = name.strip() if isinstance(name, str) and name.strip() else "unknown"
+            known_name = self.user_name() or "unknown"
             identity = (
                 "Authoritative identity facts: "
                 f"assistant name is {settings.APP_NAME}; user name is {known_name}. "
@@ -273,6 +297,7 @@ class MemoryBackendAdapter:
                 "If the user name is unknown, say it is not known."
             )
             context = f"{identity}\n{context}" if context else identity
+        context = bound_context(context, query, self.limits)
         bounded = bound_history(
             prompt_history,
             context,
@@ -289,14 +314,18 @@ class MemoryBackendAdapter:
         name = name.strip()
         if self._sqlite:
             try:
-                current = next(
-                    (fact for fact in self._sqlite.list_facts(active_only=True)
-                     if fact.category == "user" and fact.property_name.casefold() == "name"),
-                    None,
+                current = [
+                    fact for fact in self._sqlite.list_facts(active_only=True)
+                    if fact.category == "user" and fact.property_name.casefold() == "name"
+                ]
+                distinct_names = {" ".join(fact.fact_text.casefold().split()) for fact in current}
+                explicit_correction = (
+                    len(distinct_names) > 1
+                    or any(fact.fact_text.casefold() != name.casefold() for fact in current)
                 )
                 result = self._sqlite.add_fact(
                     "user", "name", name, source,
-                    explicit_correction=bool(current and current.fact_text.casefold() != name.casefold()),
+                    explicit_correction=explicit_correction,
                     correction_reason="User explicitly stated or corrected their name",
                 )
                 return MemoryMutation(result.action, result.fact_id)

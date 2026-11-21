@@ -12,6 +12,21 @@ from dataclasses import dataclass
 from memory.backend_adapter import MemoryBackendAdapter, MemoryItem
 
 
+MEMORY_COMMANDS = ("/remember", "/memory", "/forget")
+
+
+def is_memory_command(text: str) -> bool:
+    """Return true only when a complete command token starts the input."""
+
+    if not isinstance(text, str):
+        return False
+    stripped = text.lstrip()
+    return any(
+        stripped == command or stripped.startswith(command + " ") or stripped.startswith(command + "\t")
+        for command in MEMORY_COMMANDS
+    )
+
+
 @dataclass(frozen=True)
 class CommandResult:
     handled: bool
@@ -40,7 +55,7 @@ class MemoryCommandProcessor:
         self.adapter = adapter
 
     def handle(self, text: str) -> CommandResult:
-        if not isinstance(text, str) or not text.lstrip().startswith(("/remember", "/memory", "/forget")):
+        if not is_memory_command(text):
             return CommandResult(False)
         try:
             tokens = shlex.split(text.strip())

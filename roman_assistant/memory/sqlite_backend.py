@@ -201,6 +201,29 @@ class SQLiteMemoryBackend:
                 "INSERT OR IGNORE INTO schema_meta(key, value) VALUES (?, ?)",
                 ("schema_version", str(SCHEMA_VERSION)),
             )
+            stored_version = self._connection.execute(
+                "SELECT value FROM schema_meta WHERE key = ?",
+                ("schema_version",),
+            ).fetchone()
+            try:
+                version = int(stored_version["value"]) if stored_version else None
+            except (TypeError, ValueError):
+                version = None
+            if version != SCHEMA_VERSION:
+                self._connection.close()
+                raise RuntimeError(
+                    f"unsupported SQLite memory schema version: {version!r}; expected {SCHEMA_VERSION}"
+                )
+
+    def assert_migration_ready(self) -> None:
+        """Reject live activation unless this database has a source manifest."""
+
+        with self._lock:
+            manifest_count = self._connection.execute(
+                "SELECT COUNT(*) FROM migration_sources"
+            ).fetchone()[0]
+        if not manifest_count:
+            raise RuntimeError("SQLite memory database has no validated migration manifest")
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
@@ -327,6 +350,33 @@ class SQLiteMemoryBackend:
                 None,
             )
             if duplicate:
+                competing = tuple(row for row in existing_rows if row["id"] != duplicate["id"])
+                if explicit_correction and competing:
+                    conflict_group_id = duplicate["conflict_group_id"] or next(
+                        (row["conflict_group_id"] for row in competing if row["conflict_group_id"]),
+                        None,
+                    ) or str(uuid.uuid4())
+                    superseded_ids = tuple(row["id"] for row in competing)
+                    connection.execute(
+                        """
+                        UPDATE memory_facts
+                        SET active = 0, updated_at = ?, conflict_group_id = ?
+                        WHERE id IN ({})
+                        """.format(",".join("?" for _ in superseded_ids)),
+                        (now, conflict_group_id, *superseded_ids),
+                    )
+                    connection.execute(
+                        """
+                        UPDATE memory_facts
+                        SET updated_at = ?, conflict_group_id = ?, supersedes_id = ?
+                        WHERE id = ?
+                        """,
+                        (now, conflict_group_id, superseded_ids[0], duplicate["id"]),
+                    )
+                    return FactWriteResult(
+                        "superseded", duplicate["id"], superseded_ids[0],
+                        conflict_group_id, superseded_ids,
+                    )
                 return FactWriteResult("duplicate", duplicate["id"], duplicate["id"], duplicate["conflict_group_id"])
 
             conflict_group_id = next(

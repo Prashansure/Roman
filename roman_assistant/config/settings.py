@@ -10,15 +10,14 @@ MIN_WINDOW_SIZE = (860, 600)
 BASE_DIR = Path(__file__).resolve().parents[1]
 ASSETS_DIR = BASE_DIR / "assets"
 
-# The JSON backend remains the active default.  The SQLite path is only a
-# configuration target for explicit prototype/testing selection; merely
-# importing settings or constructing the default adapter must not create it.
-MEMORY_BACKEND = "json"
+# SQLite is the active backend after the validated Phase 3 migration. The
+# adapter requires a migration manifest before opening this configured target.
+MEMORY_BACKEND = "sqlite"
 SQLITE_MEMORY_PATH = BASE_DIR / "memory" / "roman_memory.sqlite3"
 
 # Retrieval limits are deliberately character-based until the local model's
-# tokenizer is available here.  They bound prompt size without changing the
-# existing Ollama request format.
+# tokenizer is available here.  The total includes Ollama's fixed system
+# prompt, retrieved memory, recent history, and the current query.
 MEMORY_MAX_FACTS = 8
 MEMORY_MAX_MESSAGES = 6
 MEMORY_MAX_RECENT_MESSAGES = 12
@@ -32,6 +31,9 @@ WHISPER_DEVICE = "cuda"
 WHISPER_COMPUTE_TYPE = "float16"
 OLLAMA_MODEL = "llama3.2:3b"
 OLLAMA_REQUEST_TIMEOUT_SECONDS = 300
+# Keep the local model resident briefly between requests, then let Ollama
+# release it when Roman is idle. Set to 0 for immediate release.
+OLLAMA_KEEP_ALIVE = "5m"
 MIC_DEVICE_INDEX = 1
 MIC_RATE = 16_000
 MIC_CHANNELS = 1

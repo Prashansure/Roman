@@ -20,6 +20,7 @@ class RetrievalLimits:
     max_message_chars: int = 1000
     max_memory_context_chars: int = 6000
     max_total_prompt_chars: int = 16000
+    prompt_overhead_chars: int = 0
 
 
 @dataclass(frozen=True)
@@ -140,9 +141,18 @@ def _rank_messages(messages: Iterable[RetrievedMessage], query: str, limit: int)
 
 
 def _clip(value: str, limit: int) -> str:
+    if limit <= 0:
+        return ""
     if len(value) <= limit:
         return value
     return value[: max(0, limit - 1)].rstrip() + "…"
+
+
+def bound_context(memory_context: str, query: str, limits: RetrievalLimits) -> str:
+    """Fit retrieved context beside the query within the character budget."""
+
+    available = max(0, limits.max_total_prompt_chars - limits.prompt_overhead_chars - len(query))
+    return _clip(memory_context, min(limits.max_memory_context_chars, available))
 
 
 def render_context(
@@ -216,7 +226,15 @@ def bound_history(
 ) -> list[dict[str, str]]:
     """Keep recent history plus memory and query within a character budget."""
 
-    remaining = max(0, limits.max_total_prompt_chars - len(memory_context) - len(query))
+    remaining = max(
+        0,
+        limits.max_total_prompt_chars
+        - limits.prompt_overhead_chars
+        - len(memory_context)
+        - len(query),
+    )
+    if remaining <= 0:
+        return []
     selected: list[dict[str, str]] = []
     used = 0
     for row in list(history)[-limits.max_recent_messages :][::-1]:
@@ -230,8 +248,10 @@ def bound_history(
         if selected and used + cost > remaining:
             break
         if not selected and cost > remaining:
-            clipped = _clip(clipped, max(0, remaining - len(row["role"]) - 16))
+            clipped = _clip(clipped, remaining - len(row["role"]) - 16)
             cost = len(clipped) + len(row["role"]) + 16
+            if not clipped or cost > remaining:
+                break
         selected.append({"role": row["role"], "content": clipped})
         used += cost
     return list(reversed(selected))

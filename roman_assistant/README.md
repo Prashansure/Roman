@@ -23,7 +23,7 @@ Roman is a desktop assistant built from the supplied prototype. It keeps the ori
 
    If the import check fails, install the requirements with `python -m pip install -r requirements.txt` before starting Roman. On Windows, the source prototype expects the microphone input device at index 1.
 
-The Whisper model loads when the first recording is transcribed. CUDA is used when available, with a CPU `int8` fallback.
+The Whisper model loads when the first recording is transcribed. CUDA is used when available, with a CPU `int8` fallback. Whisper is released when Roman shuts down. Ollama uses the configurable `keep_alive` window in `config/settings.py` so the model can be released after idle time instead of remaining resident indefinitely.
 
 ## Controls
 
@@ -46,8 +46,10 @@ Roman stores its long-term memory in `memory/memory.json` and dated conversation
 logs in `memory/conversations/`. These files stay on this computer. Recent messages
 are limited to the last 12 entries in the Ollama prompt; the full conversation is
 kept in the dated files and is not copied into `memory.json`. After each answer,
-the existing Ollama model makes a separate structured extraction call. Only stable
-facts, preferences, and projects are saved, and extraction failures do not stop chat.
+the existing Ollama model makes a separate structured extraction call for turns
+that could contain durable information. Greetings and short questions skip that
+extra call. Only stable facts, preferences, and projects are saved, and extraction
+failures do not stop chat.
 
 ## Memory test procedure
 

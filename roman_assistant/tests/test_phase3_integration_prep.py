@@ -29,11 +29,11 @@ class IntegrationPreparationTests(unittest.TestCase):
         )
         return root
 
-    def test_json_default_and_interface_compatibility(self):
-        self.assertEqual(settings.MEMORY_BACKEND, "json")
+    def test_json_backend_remains_available_explicitly(self):
+        self.assertEqual(settings.MEMORY_BACKEND, "sqlite")
         with tempfile.TemporaryDirectory() as tmp:
             root = self._json_root(tmp)
-            with MemoryBackendAdapter(root) as adapter:
+            with MemoryBackendAdapter(root, backend_name="json") as adapter:
                 self.assertEqual(adapter.backend_name, "json")
                 self.assertIsNone(adapter.session_id)
                 session = adapter.start_new_conversation()
@@ -55,7 +55,7 @@ class IntegrationPreparationTests(unittest.TestCase):
                 max_memory_context_chars=120,
                 max_total_prompt_chars=260,
             )
-            with MemoryBackendAdapter(root, limits=limits) as adapter:
+            with MemoryBackendAdapter(root, backend_name="json", limits=limits) as adapter:
                 for index in range(8):
                     adapter.add_user_message(f"project context {index}")
                 result = adapter.retrieve_relevant("project", recent_history=adapter.recent_history)
@@ -82,7 +82,7 @@ class IntegrationPreparationTests(unittest.TestCase):
 
     def test_explicit_remember_list_and_forget_commands(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with MemoryBackendAdapter(self._json_root(tmp)) as adapter:
+            with MemoryBackendAdapter(self._json_root(tmp), backend_name="json") as adapter:
                 commands = MemoryCommandProcessor(adapter)
                 self.assertFalse(commands.handle("please forget my name").handled)
                 saved = commands.handle('/remember category=user key=nickname value="The Builder"')
@@ -106,7 +106,7 @@ class IntegrationPreparationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._json_root(tmp)
             source_bytes = (root / "memory.json").read_bytes()
-            with MemoryBackendAdapter(root) as json_adapter, MemoryBackendAdapter(
+            with MemoryBackendAdapter(root, backend_name="json") as json_adapter, MemoryBackendAdapter(
                 backend_name="sqlite", sqlite_path=Path(tmp) / "synthetic.sqlite3"
             ) as sqlite_adapter:
                 sqlite_adapter.remember_fact("user", "name", "Prashan", source="synthetic")
@@ -123,7 +123,7 @@ class IntegrationPreparationTests(unittest.TestCase):
         ui_path = Path(__file__).parents[1] / "ui" / "main_window.py"
         before = ui_path.read_bytes()
         with tempfile.TemporaryDirectory() as tmp:
-            with MemoryBackendAdapter(self._json_root(tmp)) as adapter:
+            with MemoryBackendAdapter(self._json_root(tmp), backend_name="json") as adapter:
                 adapter.remember_fact("user", "test", "temporary")
                 adapter.retrieve_relevant("temporary")
         self.assertEqual(ui_path.read_bytes(), before)

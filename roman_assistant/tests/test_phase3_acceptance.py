@@ -50,13 +50,14 @@ class AcceptanceTranscriber:
 
 class Phase3AcceptanceTests(unittest.TestCase):
     @staticmethod
-    def _assistant(root: Path, llm: AcceptanceLLM, memory=None) -> Assistant:
+    def _assistant(root: Path, llm: AcceptanceLLM, memory=None, memory_backend="json") -> Assistant:
         return Assistant(
             memory=memory,
             llm=llm,
             speech=AcceptanceSpeech(),
             transcriber=AcceptanceTranscriber(),
             memory_root=root,
+            memory_backend=memory_backend,
         )
 
     @staticmethod
@@ -142,7 +143,7 @@ class Phase3AcceptanceTests(unittest.TestCase):
                 max_memory_context_chars=120,
                 max_total_prompt_chars=220,
             )
-            memory = MemoryBackendAdapter(root, limits=limits)
+            memory = MemoryBackendAdapter(root, backend_name="json", limits=limits)
             llm = AcceptanceLLM()
             assistant = self._assistant(root, llm, memory=memory)
             try:
@@ -156,8 +157,8 @@ class Phase3AcceptanceTests(unittest.TestCase):
             finally:
                 assistant.shutdown()
 
-    def test_json_default_and_no_accidental_sqlite_activation(self):
-        self.assertEqual(settings.MEMORY_BACKEND, "json")
+    def test_explicit_json_backend_remains_available(self):
+        self.assertEqual(settings.MEMORY_BACKEND, "sqlite")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "isolated-memory"
             llm = AcceptanceLLM()
@@ -168,6 +169,16 @@ class Phase3AcceptanceTests(unittest.TestCase):
                 self.assertFalse((Path(tmp) / "memory.sqlite3").exists())
             finally:
                 assistant.shutdown()
+
+    def test_configured_default_uses_validated_sqlite_database(self):
+        project_root = Path(__file__).parents[1]
+        database = project_root / "memory" / "roman_memory.sqlite3"
+        assistant = self._assistant(project_root / "unused", AcceptanceLLM(), memory_backend=None)
+        try:
+            self.assertEqual(assistant.memory.backend_name, "sqlite")
+            self.assertEqual(len(assistant.memory.list_memory_items()), 11)
+        finally:
+            assistant.shutdown()
 
 
 if __name__ == "__main__":

@@ -80,6 +80,7 @@ class AssistantIntegrationTests(unittest.TestCase):
                 speech=FakeSpeech(),
                 transcriber=FakeTranscriber(),
                 memory_root=root,
+                memory_backend="json",
             )
             try:
                 self.assertIsInstance(assistant.memory, MemoryBackendAdapter)
@@ -102,6 +103,7 @@ class AssistantIntegrationTests(unittest.TestCase):
                 speech=FakeSpeech(),
                 transcriber=FakeTranscriber(),
                 memory_root=Path(tmp) / "memory",
+                memory_backend="json",
             )
             try:
                 self.assertTrue(assistant.send_message('/remember category=user key=name value="Prashan"'))
@@ -160,6 +162,7 @@ class AssistantIntegrationTests(unittest.TestCase):
                 speech=FakeSpeech(),
                 transcriber=FakeTranscriber(),
                 memory_root=Path(tmp) / "isolated",
+                memory_backend="json",
             )
             try:
                 self.assertTrue(assistant.send_message('/remember category=user key=isolated value=yes'))

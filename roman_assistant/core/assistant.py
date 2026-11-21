@@ -12,9 +12,9 @@ from audio.microphone import Microphone
 from audio.whisper import Transcriber
 from core.state import AssistantState, EventBus
 from config.settings import APP_NAME
-from llm.ollama_client import OllamaClient
+from llm.ollama_client import OllamaClient, should_extract_memories
 from memory.backend_adapter import MemoryBackendAdapter, MemoryBackendError
-from memory.commands import MemoryCommandProcessor
+from memory.commands import MemoryCommandProcessor, is_memory_command
 from memory.identity import extract_explicit_user_name, filter_identity_extraction, identity_response
 from memory.memory_manager import MemoryManager
 from speech.tts import Speech
@@ -257,7 +257,7 @@ class Assistant:
 
         if self._memory_commands is None:
             return None
-        if not query.lstrip().startswith(("/remember", "/memory", "/forget")):
+        if not is_memory_command(query):
             return None
         with self._lock:
             if self._closed or (not allow_reserved and (self._processing or self._listening)):
@@ -322,17 +322,33 @@ class Assistant:
 
         generation_started = False
         generation_ended = False
+        speech_stream_started = False
         parts: list[str] = []
+
+        def enqueue_speech(text: str) -> None:
+            nonlocal speech_stream_started
+            start_stream = getattr(self.speech, "start_stream", None)
+            enqueue_text = getattr(self.speech, "enqueue_text", None)
+            if not callable(start_stream) or not callable(enqueue_text):
+                return
+            if not speech_stream_started:
+                def on_speech_state(speaking: bool) -> None:
+                    if self._cancel_requested.is_set() or self._closed:
+                        return
+                    if speaking:
+                        self._state_to(AssistantState.SPEAKING, "Roman is speaking")
+                    else:
+                        self._state_to(AssistantState.THINKING, "Roman is thinking")
+
+                start_stream(on_state=on_speech_state)
+                speech_stream_started = True
+            enqueue_text(text)
+
         try:
             session_id = session_id or self._ensure_session()
             if self._cancel_requested.is_set() or self._closed:
                 return
             explicit_name = extract_explicit_user_name(query)
-            remember_name = getattr(self.memory, "remember_user_name", None)
-            if explicit_name and callable(remember_name):
-                mutation = remember_name(explicit_name)
-                if mutation.action == "error":
-                    logger.error("Could not save explicitly stated user name: %s", mutation.error)
             if not user_saved:
                 if not self.memory.add_user_message(query, session_id):
                     message = "Could not save your message to conversation history; it was not sent."
@@ -341,18 +357,31 @@ class Assistant:
                     return
                 self.events.publish("message", "You", query)
 
+            # Persist the conversation turn before changing identity memory. If
+            # history cannot be written, no identity mutation is attempted.
+            remember_name = getattr(self.memory, "remember_user_name", None)
+            if explicit_name and callable(remember_name):
+                mutation = remember_name(explicit_name)
+                if mutation.action == "error":
+                    logger.error("Could not save explicitly stated user name: %s", mutation.error)
+
             self._state_to(AssistantState.THINKING, "Thinking…")
             self.events.publish("generation_start")
             generation_started = True
-            stored_memory = getattr(self.memory, "memory", {})
-            user_profile = stored_memory.get("user", {}) if isinstance(stored_memory, dict) else {}
-            user_name = user_profile.get("name") if isinstance(user_profile, dict) else None
+            get_user_name = getattr(self.memory, "user_name", None)
+            if callable(get_user_name):
+                user_name = get_user_name()
+            else:
+                stored_memory = getattr(self.memory, "memory", {})
+                user_profile = stored_memory.get("user", {}) if isinstance(stored_memory, dict) else {}
+                user_name = user_profile.get("name") if isinstance(user_profile, dict) else None
             answer = identity_response(query, user_name=user_name, assistant_name=APP_NAME)
             if answer is not None:
                 # Keep identity answers grounded in the configured assistant name
                 # and the single authoritative user profile fact.
                 parts.append(answer)
                 self.events.publish("generation_token", answer)
+                enqueue_speech(answer)
             else:
                 history = list(self.memory.recent_history)
                 if history and history[-1] == {"role": "user", "content": query}:
@@ -372,19 +401,30 @@ class Assistant:
                         break
                     parts.append(token)
                     self.events.publish("generation_token", token)
+                    enqueue_speech(token)
 
             answer = "".join(parts).strip()
             if self._cancel_requested.is_set() or self._closed:
+                if speech_stream_started:
+                    self.speech.finish_stream(wait=True)
                 self.events.publish("generation_end", answer, False)
                 generation_ended = True
                 return
             if not answer:
+                if speech_stream_started:
+                    self.speech.cancel()
+                    self.speech.finish_stream(wait=True)
                 self.events.publish("generation_end", "", False)
                 generation_ended = True
                 message = "The local model returned an empty response. Your message is saved; try again."
                 self.events.publish("log", message, True)
                 self._state_to(AssistantState.ERROR, message)
                 return
+
+            if speech_stream_started:
+                # Signal the final chunk immediately; speech continues while
+                # persistence and any optional memory extraction complete.
+                self.speech.finish_stream(wait=False)
 
             self.events.publish("generation_end", answer, True)
             generation_ended = True
@@ -393,7 +433,10 @@ class Assistant:
             else:
                 self.events.publish("log", "Response generated but could not be saved to history.", True)
 
-            if identity_response(query, user_name=user_name, assistant_name=APP_NAME) is None:
+            if (
+                identity_response(query, user_name=user_name, assistant_name=APP_NAME) is None
+                and should_extract_memories(query)
+            ):
                 try:
                     extraction = self.llm.extract_memories(query, answer)
                     extraction = filter_identity_extraction(extraction)
@@ -404,10 +447,21 @@ class Assistant:
                         self.events.publish("log", "Memory update failed; the conversation remains saved.")
 
             if self._cancel_requested.is_set() or self._closed:
+                if speech_stream_started:
+                    self.speech.finish_stream(wait=True)
                 return
-            self._state_to(AssistantState.SPEAKING, "Roman is speaking")
-            self.speech.speak(answer)
+            if speech_stream_started:
+                self.speech.finish_stream(wait=True)
+            else:
+                self._state_to(AssistantState.SPEAKING, "Roman is speaking")
+                self.speech.speak(answer)
         except Exception as exc:
+            if speech_stream_started:
+                try:
+                    self.speech.cancel()
+                    self.speech.finish_stream(wait=True)
+                except Exception:
+                    logger.exception("Could not stop streamed speech after response failure")
             if generation_started and not generation_ended:
                 self.events.publish("generation_end", "".join(parts), False)
             if self._cancel_requested.is_set() or self._closed:
@@ -510,6 +564,12 @@ class Assistant:
             self.llm.close()
         except Exception:
             logger.exception("Failed to release the Ollama client during shutdown")
+        try:
+            close_transcriber = getattr(self.transcriber, "close", None)
+            if callable(close_transcriber):
+                close_transcriber()
+        except Exception:
+            logger.exception("Failed to release the Whisper model during shutdown")
         try:
             close_memory = getattr(self.memory, "close", None)
             if callable(close_memory):

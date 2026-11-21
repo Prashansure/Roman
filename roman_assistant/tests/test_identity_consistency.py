@@ -7,7 +7,13 @@ from pathlib import Path
 from config.settings import APP_NAME
 from core.assistant import Assistant
 from llm.ollama_client import SYSTEM_PROMPT
-from memory.identity import extract_explicit_user_name, is_user_identity_question
+from memory.backend_adapter import MemoryBackendAdapter
+from memory.identity import (
+    extract_explicit_user_name,
+    filter_identity_extraction,
+    identity_response,
+    is_user_identity_question,
+)
 
 
 class IdentityLLM:
@@ -76,6 +82,7 @@ class IdentityConsistencyTests(unittest.TestCase):
             speech=FakeSpeech(),
             transcriber=FakeTranscriber(),
             memory_root=root,
+            memory_backend="json",
         )
 
     @staticmethod
@@ -177,10 +184,47 @@ class IdentityConsistencyTests(unittest.TestCase):
         self.assertIn(f"Your name is {APP_NAME}", SYSTEM_PROMPT)
         self.assertIn("never present it as the user's name", SYSTEM_PROMPT)
         self.assertEqual(extract_explicit_user_name("My name is Prashan."), "Prashan")
+
+    def test_extraction_filter_rejects_transient_and_hallucinated_facts(self):
+        filtered = filter_identity_extraction(
+            {
+                "should_remember": True,
+                "memories": [
+                    {"category": "user", "key": "interests", "value": "undefined"},
+                    {"category": "user", "key": "question", "value": "25 multiplied by 4"},
+                    {"category": "user", "key": "project", "value": "forget the project name"},
+                    {"category": "assistant", "key": "builder", "value": "Meta AI"},
+                    {"category": "projects", "key": "active", "value": "Roman assistant"},
+                ],
+            }
+        )
+        self.assertEqual(filtered["memories"], [{"category": "projects", "key": "active", "value": "Roman assistant"}])
         self.assertEqual(extract_explicit_user_name("Actually, my name is Priya."), "Priya")
         self.assertEqual(extract_explicit_user_name("My name is not Roman; it is Prashan."), "Prashan")
         self.assertIsNone(extract_explicit_user_name("What is my name?"))
         self.assertFalse(is_user_identity_question("What is your name?"))
+
+    def test_sqlite_identity_conflict_is_unknown_until_explicit_correction(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            adapter = MemoryBackendAdapter(
+                root / "unused-json",
+                backend_name="sqlite",
+                sqlite_path=root / "isolated.sqlite3",
+            )
+            try:
+                adapter._sqlite.add_fact("user", "name", "Prashan", "synthetic test")
+                adapter._sqlite.add_fact("user", "name", "Another Name", "synthetic conflict")
+                self.assertIsNone(adapter.user_name())
+                self.assertEqual(
+                    identity_response("What is my name?", user_name=adapter.user_name(), assistant_name=APP_NAME),
+                    "I don't know your name yet.",
+                )
+                result = adapter.remember_user_name("Prashan")
+                self.assertEqual(result.action, "superseded")
+                self.assertEqual(adapter.user_name(), "Prashan")
+            finally:
+                adapter.close()
 
 
 if __name__ == "__main__":
