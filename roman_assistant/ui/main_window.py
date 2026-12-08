@@ -36,7 +36,7 @@ FONT = app_settings.FONT
 CODE_FONT = app_settings.CODE_FONT
 MAX_LANE = 820
 HISTORY_PAGE_SIZE = 50
-STREAM_RENDER_MS = 180
+STREAM_RENDER_MS = 140
 
 
 def _draw_rounded_rect(canvas, x1, y1, x2, y2, radius, fill, outline="", width=0, tags=()):
@@ -124,6 +124,11 @@ class RomanWindow:
 
         self.root.title("Roman")
         self.root.configure(bg=BG)
+        icon_path = Path(app_settings.ASSETS_DIR) / "roman_desktop_icon_upright.ico"
+        try:
+            self.root.iconbitmap(default=str(icon_path))
+        except (tk.TclError, OSError):
+            pass
         self.root.minsize(*app_settings.MIN_WINDOW_SIZE)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self._load_logo()
@@ -356,10 +361,6 @@ class RomanWindow:
         footer.grid_columnconfigure(0, weight=1)
         self.notice_label = tk.Label(footer, text="", bg=BG, fg=MUTED, font=(FONT, 9), anchor="w")
         self.notice_label.grid(row=0, column=0, sticky="w")
-        tk.Label(
-            footer, text="ENTER TO SEND  ·  SHIFT + ENTER FOR A NEW LINE  ·  C TO TALK / CTRL + SHIFT + M",
-            bg=BG, fg=MUTED, font=(FONT, 8),
-        ).grid(row=0, column=1, sticky="e")
         bind_controls(
             self.root,
             {"c": self.assistant.toggle_listening, "a": self.assistant.resume,
@@ -471,7 +472,7 @@ class RomanWindow:
             tk.Label(welcome, image=self.logo_image, bg=BG).pack(pady=(0, 16))
         tk.Label(welcome, text="What can I help with?", bg=BG, fg=TEXT, font=(FONT, 24, "bold")).pack()
         tk.Label(
-            welcome, text="A private local assistant, ready when you are.",
+            welcome, text="Your local AI, ready to help.",
             bg=BG, fg=MUTED, font=(FONT, 11),
         ).pack(pady=(9, 0))
         self.chat_canvas.yview_moveto(0)

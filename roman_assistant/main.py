@@ -26,6 +26,11 @@ def main() -> None:
         root.geometry(WINDOW_SIZE)
         assistant = Assistant()
         RomanWindow(root, assistant)
+        assistant.llm.start_server_background(
+            on_error=lambda error: assistant.events.publish(
+                "log", f"Ollama startup failed: {error}", True
+            )
+        )
         root.mainloop()
     finally:
         instance_guard.release()

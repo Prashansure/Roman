@@ -63,7 +63,8 @@ class OllamaTests(unittest.TestCase):
         response = Response()
         client = OllamaClient(timeout=12)
         client._client = SimpleNamespace(chat=lambda **_kwargs: response)
-        self.assertEqual(list(client.stream("hello", cancel_event=cancel)), ["1"])
+        with patch.object(client, "ensure_server_ready"):
+            self.assertEqual(list(client.stream("hello", cancel_event=cancel)), ["1"])
         self.assertTrue(response.closed)
 
     def test_client_uses_configured_request_timeout(self):

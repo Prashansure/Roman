@@ -12,6 +12,7 @@ from audio.microphone import Microphone
 from audio.whisper import Transcriber
 from core.state import AssistantState, EventBus
 from config.settings import APP_NAME
+from controls.app_launcher import ApplicationLauncher
 from llm.ollama_client import OllamaClient, should_extract_memories
 from memory.backend_adapter import MemoryBackendAdapter, MemoryBackendError
 from memory.commands import MemoryCommandProcessor, is_memory_command
@@ -34,6 +35,7 @@ class Assistant:
         memory_backend: str | None = None,
         memory_root: Path | None = None,
         sqlite_path: Path | str | None = None,
+        app_launcher: ApplicationLauncher | None = None,
     ) -> None:
         self.events = EventBus()
         self.microphone: Microphone | None = None
@@ -58,6 +60,7 @@ class Assistant:
             else None
         )
         self.speech = speech or Speech()
+        self.app_launcher = app_launcher or ApplicationLauncher()
         self._microphone_factory = microphone_factory
         self._lock = threading.RLock()
         self._processing = False
@@ -368,40 +371,46 @@ class Assistant:
             self._state_to(AssistantState.THINKING, "Thinking…")
             self.events.publish("generation_start")
             generation_started = True
-            get_user_name = getattr(self.memory, "user_name", None)
-            if callable(get_user_name):
-                user_name = get_user_name()
+            launch_result = self.app_launcher.launch(query)
+            if launch_result is not None:
+                parts.append(launch_result.response)
+                self.events.publish("generation_token", launch_result.response)
+                enqueue_speech(launch_result.response)
             else:
-                stored_memory = getattr(self.memory, "memory", {})
-                user_profile = stored_memory.get("user", {}) if isinstance(stored_memory, dict) else {}
-                user_name = user_profile.get("name") if isinstance(user_profile, dict) else None
-            answer = identity_response(query, user_name=user_name, assistant_name=APP_NAME)
-            if answer is not None:
-                # Keep identity answers grounded in the configured assistant name
-                # and the single authoritative user profile fact.
-                parts.append(answer)
-                self.events.publish("generation_token", answer)
-                enqueue_speech(answer)
-            else:
-                history = list(self.memory.recent_history)
-                if history and history[-1] == {"role": "user", "content": query}:
-                    history.pop()
-                history, memory_context = self._prepare_prompt(query, history)
-                if self._cancel_requested.is_set() or self._closed:
-                    self.events.publish("generation_end", "", False)
-                    generation_ended = True
-                    return
-                for token in self.llm.stream(
-                    query,
-                    history=history,
-                    memory=memory_context,
-                    cancel_event=self._cancel_requested,
-                ):
+                get_user_name = getattr(self.memory, "user_name", None)
+                if callable(get_user_name):
+                    user_name = get_user_name()
+                else:
+                    stored_memory = getattr(self.memory, "memory", {})
+                    user_profile = stored_memory.get("user", {}) if isinstance(stored_memory, dict) else {}
+                    user_name = user_profile.get("name") if isinstance(user_profile, dict) else None
+                answer = identity_response(query, user_name=user_name, assistant_name=APP_NAME)
+                if answer is not None:
+                    # Keep identity answers grounded in the configured assistant name
+                    # and the single authoritative user profile fact.
+                    parts.append(answer)
+                    self.events.publish("generation_token", answer)
+                    enqueue_speech(answer)
+                else:
+                    history = list(self.memory.recent_history)
+                    if history and history[-1] == {"role": "user", "content": query}:
+                        history.pop()
+                    history, memory_context = self._prepare_prompt(query, history)
                     if self._cancel_requested.is_set() or self._closed:
-                        break
-                    parts.append(token)
-                    self.events.publish("generation_token", token)
-                    enqueue_speech(token)
+                        self.events.publish("generation_end", "", False)
+                        generation_ended = True
+                        return
+                    for token in self.llm.stream(
+                        query,
+                        history=history,
+                        memory=memory_context,
+                        cancel_event=self._cancel_requested,
+                    ):
+                        if self._cancel_requested.is_set() or self._closed:
+                            break
+                        parts.append(token)
+                        self.events.publish("generation_token", token)
+                        enqueue_speech(token)
 
             answer = "".join(parts).strip()
             if self._cancel_requested.is_set() or self._closed:
@@ -434,7 +443,8 @@ class Assistant:
                 self.events.publish("log", "Response generated but could not be saved to history.", True)
 
             if (
-                identity_response(query, user_name=user_name, assistant_name=APP_NAME) is None
+                launch_result is None
+                and identity_response(query, user_name=user_name, assistant_name=APP_NAME) is None
                 and should_extract_memories(query)
             ):
                 try:

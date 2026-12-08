@@ -17,7 +17,7 @@ class Speech:
     _POWERSHELL_SCRIPT = (
         "Add-Type -AssemblyName System.Speech; "
         "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-        "$s.Rate = -1; "
+        "$s.Rate = 1; "
         "$s.Speak($env:ROMAN_SPEECH_TEXT)"
     )
 

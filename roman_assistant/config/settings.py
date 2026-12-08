@@ -33,7 +33,7 @@ OLLAMA_MODEL = "llama3.2:3b"
 OLLAMA_REQUEST_TIMEOUT_SECONDS = 300
 # Keep the local model resident briefly between requests, then let Ollama
 # release it when Roman is idle. Set to 0 for immediate release.
-OLLAMA_KEEP_ALIVE = "5m"
+OLLAMA_KEEP_ALIVE = "30m"
 MIC_DEVICE_INDEX = 1
 MIC_RATE = 16_000
 MIC_CHANNELS = 1
